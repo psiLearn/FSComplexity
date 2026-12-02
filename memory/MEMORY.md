@@ -1,0 +1,18 @@
+# Project memory
+
+## Project
+- This repository was initialized as a minimal .NET F# console application on 2026-12-01.
+- The project-specific agent instructions are in `AGENTS.md`.
+- F# conventions and review heuristics are in `.agents/skills/fsharp-idioms/SKILL.md`.
+
+## Durable decisions
+- The analyzer is a standalone .NET F# console app using FSharp.Compiler.Service, not a compiler plugin. The compiler service provides the parse tree for analysis.
+- The first milestone accepts `.fs`, `.fsx`, and `.fsproj` inputs. Project inputs use MSBuild-evaluated `Compile` items in compile order and project `DefineConstants`, `LangVersion`, and `OtherFlags` for parsing; analysis remains syntax-only and does not build/type-check.
+- Results are named-binding estimates. Nested local bindings contribute to their enclosing binding and are not listed separately. See `README.md` for the scoring rules and unsupported metric cases.
+- Unsupported declaration patterns are reported by line; parser diagnostics and expected file-access failures are surfaced by the CLI.
+- The tests cover if/nested-if, match, loop, function match-lambda, unsupported patterns, parser and file errors, and project compile order/defines. Run them with `dotnet test tests/Complexity.Tests/Complexity.Tests.fsproj`.
+- Prefer focused changes and explicit F# domain modeling; see `AGENTS.md` for working conventions.
+
+## Notes for future sessions
+- Add dated entries here only for durable decisions, project constraints, and verified discoveries.
+- Do not record credentials, personal data, or transient task state.

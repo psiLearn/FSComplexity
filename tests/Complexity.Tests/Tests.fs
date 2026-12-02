@@ -1,0 +1,260 @@
+module Tests
+
+open System
+open System.Diagnostics
+open System.IO
+open Xunit
+
+let analyze (source: string) =
+    let file = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".fsx")
+    File.WriteAllText(file, source)
+
+    try
+        Program.analyzeFile file |> Async.RunSynchronously
+    finally
+        File.Delete file
+
+let runCli arguments =
+    let startInfo = ProcessStartInfo("dotnet")
+    startInfo.ArgumentList.Add("run")
+    startInfo.ArgumentList.Add("--no-build")
+    startInfo.ArgumentList.Add("--")
+    arguments |> List.iter startInfo.ArgumentList.Add
+    startInfo.WorkingDirectory <- Path.GetFullPath(Path.Combine(__SOURCE_DIRECTORY__, "..", ".."))
+    startInfo.UseShellExecute <- false
+    startInfo.RedirectStandardOutput <- true
+    startInfo.RedirectStandardError <- true
+    startInfo.CreateNoWindow <- true
+
+    use childProcess = new Process(StartInfo = startInfo)
+    childProcess.Start() |> ignore
+    let outputTask = childProcess.StandardOutput.ReadToEndAsync()
+    let errorTask = childProcess.StandardError.ReadToEndAsync()
+    childProcess.WaitForExit()
+
+    childProcess.ExitCode, outputTask.Result, errorTask.Result
+
+[<Fact>]
+let ``scores if expressions and nested branches`` () =
+    let source =
+        """
+let simple x = if x then 1 else 0
+let nested x = if x then (if x then 1 else 0) else 0
+"""
+
+    let report = analyze source
+    let bindings, skipped, diagnostics = report.Bindings, report.SkippedBindingLines, report.Diagnostics
+    let scores = bindings |> List.map (fun binding -> binding.Name, (binding.Cyclomatic, binding.Cognitive)) |> Map.ofList
+
+    Assert.Empty skipped
+    Assert.Empty diagnostics
+    Assert.Equal((2, 1), scores["simple"])
+    Assert.Equal((3, 3), scores["nested"])
+
+[<Fact>]
+let ``scores if without else and multiple match clauses`` () =
+    let source =
+        """
+let conditional value = if value then ()
+let classify value =
+    match value with
+    | 0 -> 0
+    | 1 -> 1
+    | _ -> 2
+"""
+    let report = analyze source
+    let scores = report.Bindings |> List.map (fun binding -> binding.Name, (binding.Cyclomatic, binding.Cognitive)) |> Map.ofList
+
+    Assert.Empty report.Diagnostics
+    Assert.Equal((2, 1), scores["conditional"])
+    Assert.Equal((3, 1), scores["classify"])
+
+[<Fact>]
+let ``scores match alternatives and loops`` () =
+    let source =
+        """
+let classify x =
+    match x with
+    | 0 -> 0
+    | _ -> 1
+
+let iterate xs =
+    for x in xs do
+        if x then ()
+"""
+
+    let report = analyze source
+    let bindings, skipped, diagnostics = report.Bindings, report.SkippedBindingLines, report.Diagnostics
+    let scores = bindings |> List.map (fun binding -> binding.Name, (binding.Cyclomatic, binding.Cognitive)) |> Map.ofList
+
+    Assert.Empty skipped
+    Assert.Empty diagnostics
+    Assert.Equal((2, 1), scores["classify"])
+    Assert.Equal((3, 3), scores["iterate"])
+
+[<Fact>]
+let ``scores function match lambdas`` () =
+    let report = analyze "let classify = function | 0 -> 0 | _ -> 1"
+
+    Assert.Empty report.SkippedBindingLines
+    Assert.Empty report.Diagnostics
+    Assert.Equal((2, 1), report.Bindings |> List.map (fun binding -> binding.Cyclomatic, binding.Cognitive) |> List.head)
+
+[<Fact>]
+let ``counts nested local function decisions in the enclosing binding`` () =
+    let report = analyze "let outer value = let inner x = if x then 1 else 0 in if value then inner value else 0"
+    let score = report.Bindings |> List.find (fun binding -> binding.Name = "outer")
+
+    Assert.Empty report.Diagnostics
+    Assert.Equal((3, 2), (score.Cyclomatic, score.Cognitive))
+
+[<Fact>]
+let ``counts nested decisions once per enclosing branch`` () =
+    let report = analyze "let nested value = if value then (if value then 1 else 0) else 0"
+    let score = report.Bindings |> List.find (fun binding -> binding.Name = "nested")
+
+    Assert.Empty report.Diagnostics
+    Assert.Equal((3, 3), (score.Cyclomatic, score.Cognitive))
+
+[<Fact>]
+let ``counts decisions nested through match and loop bodies`` () =
+    let source =
+        """
+let nested value values =
+    match value with
+    | true ->
+        for item in values do
+            if item then ()
+    | false -> ()
+"""
+    let report = analyze source
+    let score = report.Bindings |> List.find (fun binding -> binding.Name = "nested")
+
+    Assert.Empty report.Diagnostics
+    Assert.Equal((4, 6), (score.Cyclomatic, score.Cognitive))
+
+[<Fact>]
+let ``scores while loops and nested matches`` () =
+    let source =
+        """
+let iterate initial =
+    let mutable value = initial
+    while value do
+        match value with
+        | true -> value <- false
+        | false -> ()
+"""
+    let report = analyze source
+    let score = report.Bindings |> List.find (fun binding -> binding.Name = "iterate")
+
+    Assert.Empty report.Diagnostics
+    Assert.Equal((3, 3), (score.Cyclomatic, score.Cognitive))
+
+[<Fact>]
+let ``finds bindings in nested modules and records source locations`` () =
+    let source =
+        """
+module Outer =
+    let first value = if value then 1 else 0
+
+    module Inner =
+        let second = function | true -> 1 | false -> 0
+"""
+    let report = analyze source
+    let bindings = report.Bindings |> List.map (fun binding -> binding.Name, binding.StartLine) |> Map.ofList
+
+    Assert.Empty report.Diagnostics
+    Assert.Equal(3, bindings["first"])
+    Assert.Equal(6, bindings["second"])
+
+[<Fact>]
+let ``does not report union case patterns as binding names`` () =
+    let report = analyze "let Some value = Some 1"
+
+    Assert.Empty report.Bindings
+    Assert.Equal<int list>([ 1 ], report.SkippedBindingLines |> List.map snd)
+
+[<Fact>]
+let ``surfaces parser diagnostics`` () =
+    let report = analyze "let broken = if then"
+
+    Assert.NotEmpty report.Diagnostics
+
+[<Fact>]
+let ``reports file read failures to the caller`` () =
+    let missingFile = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".fsx")
+
+    Assert.Throws<AggregateException>(fun () ->
+        Program.analyzeFile missingFile |> Async.RunSynchronously |> ignore)
+    |> ignore
+
+[<Fact>]
+let ``CLI reports usage errors with exit code two`` () =
+    let exitCode, output, error = runCli []
+
+    Assert.Equal(2, exitCode)
+    Assert.Contains("Usage:", error)
+    Assert.Empty output
+
+[<Fact>]
+let ``CLI rejects unsupported extensions`` () =
+    let tempFile = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".txt")
+    File.WriteAllText(tempFile, "ignored")
+
+    try
+        let exitCode, _, error = runCli [ tempFile ]
+        Assert.Equal(2, exitCode)
+        Assert.Contains("Expected a .fs", error)
+    finally
+        File.Delete tempFile
+
+[<Fact>]
+let ``uses evaluated project compile order and parse defines`` () =
+    let projectDirectory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory projectDirectory |> ignore
+
+    let projectFile = Path.Combine(projectDirectory, "Sample.fsproj")
+    let laterFile = Path.Combine(projectDirectory, "Later.fs")
+    let earlierFile = Path.Combine(projectDirectory, "Earlier.fs")
+
+    File.WriteAllText(
+        projectFile,
+        """
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DefineConstants>PROJECT_SYMBOL</DefineConstants>
+    <LangVersion>preview</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Later.fs" />
+    <Compile Include="Earlier.fs" />
+  </ItemGroup>
+</Project>
+"""
+    )
+
+    File.WriteAllText(
+        laterFile,
+        """
+module Later
+
+let later value = if value then 1 else 0
+#if PROJECT_SYMBOL
+let fromProjectDefine value = if value then 1 else 0
+#endif
+"""
+    )
+
+    File.WriteAllText(earlierFile, "module Earlier\nlet earlier value = match value with | true -> 1 | _ -> 0")
+
+    try
+        let report = Program.analyzeProject projectFile |> Async.RunSynchronously
+        let names = report.Bindings |> List.map (fun binding -> binding.Name)
+
+        Assert.Equal<string list>([ "later"; "fromProjectDefine"; "earlier" ], names)
+        Assert.Empty report.Diagnostics
+    finally
+        Directory.Delete(projectDirectory, true)
+
