@@ -10,7 +10,8 @@
 - The first milestone accepts `.fs`, `.fsx`, and `.fsproj` inputs. Project inputs use MSBuild-evaluated `Compile` items in compile order and project `DefineConstants`, `LangVersion`, and `OtherFlags` for parsing; analysis remains syntax-only and does not build/type-check.
 - Results are named-binding estimates. Nested local bindings contribute to their enclosing binding and are not listed separately. See `README.md` for the scoring rules and unsupported metric cases.
 - Unsupported declaration patterns are reported by line; parser diagnostics and expected file-access failures are surfaced by the CLI.
-- The tests cover if/nested-if, match, loop, function match-lambda, unsupported patterns, parser and file errors, and project compile order/defines. Run them with `dotnet test tests/Complexity.Tests/Complexity.Tests.fsproj`.
+- The tests cover scoring rules, nested decisions/modules, unsupported patterns, parser/file errors, CLI validation, and project compile order/defines. Run them with `dotnet test test/Complexity.Tests/Complexity.Tests.fsproj`.
+- Source projects live under `src/<project>` and test projects under `test/<test-project>`.
 - Prefer focused changes and explicit F# domain modeling; see `AGENTS.md` for working conventions.
 
 ## Notes for future sessions

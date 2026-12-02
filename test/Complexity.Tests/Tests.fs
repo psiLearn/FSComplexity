@@ -18,6 +18,8 @@ let runCli arguments =
     let startInfo = ProcessStartInfo("dotnet")
     startInfo.ArgumentList.Add("run")
     startInfo.ArgumentList.Add("--no-build")
+    startInfo.ArgumentList.Add("--project")
+    startInfo.ArgumentList.Add("src/Complexity/Complexity.fsproj")
     startInfo.ArgumentList.Add("--")
     arguments |> List.iter startInfo.ArgumentList.Add
     startInfo.WorkingDirectory <- Path.GetFullPath(Path.Combine(__SOURCE_DIRECTORY__, "..", ".."))

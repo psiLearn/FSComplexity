@@ -10,7 +10,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\Complexity.fsproj" />
+    <ProjectReference Include="..\..\src\Complexity\Complexity.fsproj" />
   </ItemGroup>
 
   <ItemGroup>

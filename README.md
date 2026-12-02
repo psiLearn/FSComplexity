@@ -7,14 +7,14 @@ syntax-based estimates for named module-level bindings.
 ## Run
 
 ```powershell
-dotnet run
+dotnet run --project src/Complexity/Complexity.fsproj
 ```
 
 Pass one `.fs`/`.fsx` source file or an `.fsproj` project:
 
 ```powershell
-dotnet run -- path\to\SomeFile.fs
-dotnet run -- path\to\SomeProject.fsproj
+dotnet run --project src/Complexity/Complexity.fsproj -- path\to\SomeFile.fs
+dotnet run --project src/Complexity/Complexity.fsproj -- path\to\SomeProject.fsproj
 ```
 
 For project files, the analyzer asks MSBuild for the evaluated `Compile` items
@@ -50,7 +50,7 @@ tool built on that service rather than an in-process compiler plugin.
 ## Build
 
 ```powershell
-dotnet build
+dotnet build Complexity.sln
 ```
 
 ## Scoring checks
@@ -58,7 +58,7 @@ dotnet build
 Run the automated scoring examples with:
 
 ```powershell
-dotnet test tests/Complexity.Tests/Complexity.Tests.fsproj
+dotnet test test/Complexity.Tests/Complexity.Tests.fsproj
 ```
 
 ## Project guidance
