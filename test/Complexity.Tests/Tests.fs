@@ -279,3 +279,32 @@ let fromProjectDefine value = if value then 1 else 0
     finally
         Directory.Delete(projectDirectory, true)
 
+[<Fact>]
+let ``uses saved document text when analyzing a project`` () =
+    let projectDirectory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory projectDirectory |> ignore
+
+    let projectFile = Path.Combine(projectDirectory, "Sample.fsproj")
+    let sourceFile = Path.Combine(projectDirectory, "Source.fs")
+
+    File.WriteAllText(
+        projectFile,
+        """
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+  <ItemGroup><Compile Include="Source.fs" /></ItemGroup>
+</Project>
+"""
+    )
+    File.WriteAllText(sourceFile, "module Source\nlet fromDisk value = value")
+
+    try
+        let editorContents = "module Source\nlet fromEditor value = if value then 1 else 0"
+        let report =
+            Program.analyzeProjectWithSourceOverride projectFile (Some(sourceFile, editorContents))
+            |> Async.RunSynchronously
+
+        Assert.Equal<string list>([ "fromEditor" ], report.Bindings |> List.map (fun binding -> binding.Name))
+    finally
+        Directory.Delete(projectDirectory, true)
+

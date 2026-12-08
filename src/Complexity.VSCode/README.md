@@ -11,8 +11,9 @@ panel. The summary command opens a project summary panel.
 - With multiple projects, choose one when prompted. Set
   `fsharpComplexity.projectPath` to a workspace relative `.fsproj` to select it
   automatically.
-- View function warnings in **Problems** and project totals in the summary
-  panel. **F# Complexity: Show Project Summary** runs analysis and opens it.
+- View functions above the configured limits in **Problems**. Run details and
+  a message when there are no warnings appear in the **F# Complexity** Output
+  channel. **F# Complexity: Show Project Summary** also opens the summary panel.
 
 The extension is written in F# and compiled to JavaScript with Fable. It
 requires the .NET 10 runtime. When running from this repository,

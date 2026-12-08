@@ -13,7 +13,9 @@ Open the extension folder in VS Code and press **F5** to start an Extension
 Development Host. In the host, open a folder containing an F# project, then run
 **F# Complexity: Analyze Active Project** from the Command Palette. Analysis
 also runs when an F# file is saved. Function warnings appear in Problems and
-the project summary opens in a VS Code webview panel.
+analysis counts appear in the **F# Complexity** Output channel. The project
+summary opens in a VS Code webview panel. Only functions above configured
+thresholds appear in Problems.
 
 The extension implementation is written in F# and compiled to JavaScript with
 Fable. It requires the .NET 10 runtime. For repository development, it uses the

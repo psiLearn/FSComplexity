@@ -194,12 +194,16 @@ let private evaluateProject projectPath = async {
     return sourceFiles, parsingOptions, diagnostics |> List.toArray
 }
 
-let analyzeProject projectPath = async {
+let analyzeProjectWithSourceOverride projectPath sourceOverride = async {
     let! sourceFiles, parsingOptions, projectDiagnostics = evaluateProject projectPath
     let mutable reports = []
 
     for sourceFile in sourceFiles do
-        let! source = File.ReadAllTextAsync(sourceFile) |> Async.AwaitTask
+        let! source =
+            match sourceOverride with
+            | Some(path, contents) when String.Equals(Path.GetFullPath sourceFile, Path.GetFullPath path, StringComparison.OrdinalIgnoreCase) ->
+                async.Return contents
+            | _ -> File.ReadAllTextAsync(sourceFile) |> Async.AwaitTask
         let! report = analyzeSource sourceFile (SourceText.ofString source) parsingOptions
         reports <- report :: reports
 
@@ -210,10 +214,79 @@ let analyzeProject projectPath = async {
           Diagnostics = Array.append projectDiagnostics (reports |> List.collect (fun report -> List.ofArray report.Diagnostics) |> List.toArray) }
 }
 
+let analyzeProject projectPath = analyzeProjectWithSourceOverride projectPath None
+
+let private isSupportedSource (path: string) =
+    [ ".fs"; ".fsx"; ".fsproj" ]
+    |> List.contains (Path.GetExtension(path).ToLowerInvariant())
+
+let private analyzePath (path: string) sourceOverride =
+    if Path.GetExtension(path).Equals(".fsproj", StringComparison.OrdinalIgnoreCase) then
+        analyzeProjectWithSourceOverride path sourceOverride |> Async.RunSynchronously
+    else
+        analyzeFile path |> Async.RunSynchronously
+
+let private parseArguments (args: string array) =
+    let rec loop (remaining: string list) (jsonOutput: bool) (sourceOverride: (string * string) option) (inputPath: string option) =
+        match remaining with
+        | [] -> jsonOutput, sourceOverride, inputPath
+        | "--json" :: tail -> loop tail true sourceOverride inputPath
+        | "--source-override" :: path :: contents :: tail -> loop tail jsonOutput (Some(path, contents)) inputPath
+        | value :: tail when inputPath.IsNone -> loop tail jsonOutput sourceOverride (Some value)
+        | _ :: tail -> loop tail jsonOutput sourceOverride inputPath
+
+    loop (List.ofArray args) false None None
+
+let private printJsonReport path report =
+    let result =
+        {| project = Path.GetFullPath path
+           bindings = report.Bindings
+           skippedBindingLines = report.SkippedBindingLines
+           diagnostics = report.Diagnostics |> Array.map (fun diagnostic -> diagnostic.ToString()) |}
+    let jsonOptions = JsonSerializerOptions(PropertyNamingPolicy = JsonNamingPolicy.CamelCase)
+    printfn "%s" (JsonSerializer.Serialize(result, jsonOptions))
+
+let private printTextReport path report =
+    for diagnostic in report.Diagnostics do
+        eprintfn "%s" (diagnostic.ToString())
+
+    printfn "F# Complexity Analyzer (initial syntax-based estimates)"
+    printfn "%s" (Path.GetFullPath path)
+    printfn "%-35s %-30s %6s %10s %10s" "Binding" "File" "Line" "Cyclomatic" "Cognitive"
+    printfn "%s" (String('-', 100))
+
+    for binding in report.Bindings do
+        printfn "%-35s %-30s %6d %10d %10d" binding.Name (Path.GetFileName(binding.File)) binding.StartLine binding.Cyclomatic binding.Cognitive
+
+    printfn "\nAnalyzed %d named binding(s)." report.Bindings.Length
+
+    if not (List.isEmpty report.SkippedBindingLines) then
+        let lines = report.SkippedBindingLines |> List.map (fun (_, line) -> string line) |> String.concat ", "
+        eprintfn "Skipped %d binding(s) with unsupported patterns on line(s): %s." report.SkippedBindingLines.Length lines
+
+let private hasErrors report =
+    report.Diagnostics
+    |> Array.exists (fun diagnostic -> diagnostic.Severity = FSharp.Compiler.Diagnostics.FSharpDiagnosticSeverity.Error)
+
+let private runAnalysis path jsonOutput sourceOverride =
+    try
+        let report = analyzePath path sourceOverride
+        if jsonOutput then printJsonReport path report else printTextReport path report
+        if hasErrors report && not jsonOutput then 1 else 0
+    with
+    | :? IOException as error ->
+        eprintfn "Could not read '%s': %s" path error.Message
+        2
+    | :? UnauthorizedAccessException as error ->
+        eprintfn "Could not access '%s': %s" path error.Message
+        2
+    | :? InvalidOperationException as error ->
+        eprintfn "%s" error.Message
+        2
+
 [<EntryPoint>]
 let main args =
-    let jsonOutput = args |> Array.contains "--json"
-    let inputPath = args |> Array.filter ((<>) "--json") |> Array.tryHead
+    let jsonOutput, sourceOverride, inputPath = parseArguments args
 
     match inputPath with
     | None ->
@@ -222,53 +295,7 @@ let main args =
     | Some path when not (File.Exists path) ->
         eprintfn "Source file '%s' was not found." path
         2
-    | Some path when not ([ ".fs"; ".fsx"; ".fsproj" ] |> List.contains (Path.GetExtension(path).ToLowerInvariant())) ->
+    | Some path when not (isSupportedSource path) ->
         eprintfn "Expected a .fs, .fsx, or .fsproj file, got '%s'." path
         2
-    | Some path ->
-        try
-            let report =
-                if Path.GetExtension(path).Equals(".fsproj", StringComparison.OrdinalIgnoreCase) then
-                    analyzeProject path |> Async.RunSynchronously
-                else
-                    analyzeFile path |> Async.RunSynchronously
-
-            let hasErrors = report.Diagnostics |> Array.exists (fun diagnostic -> diagnostic.Severity = FSharp.Compiler.Diagnostics.FSharpDiagnosticSeverity.Error)
-
-            if jsonOutput then
-                let result =
-                    {| project = Path.GetFullPath path
-                       bindings = report.Bindings
-                       skippedBindingLines = report.SkippedBindingLines
-                       diagnostics = report.Diagnostics |> Array.map (fun diagnostic -> diagnostic.ToString()) |}
-                let jsonOptions = JsonSerializerOptions(PropertyNamingPolicy = JsonNamingPolicy.CamelCase)
-                printfn "%s" (JsonSerializer.Serialize(result, jsonOptions))
-            else
-                for diagnostic in report.Diagnostics do
-                    eprintfn "%s" (diagnostic.ToString())
-
-                printfn "F# Complexity Analyzer (initial syntax-based estimates)"
-                printfn "%s" (Path.GetFullPath path)
-                printfn "%-35s %-30s %6s %10s %10s" "Binding" "File" "Line" "Cyclomatic" "Cognitive"
-                printfn "%s" (String('-', 100))
-
-                for binding in report.Bindings do
-                    printfn "%-35s %-30s %6d %10d %10d" binding.Name (Path.GetFileName(binding.File)) binding.StartLine binding.Cyclomatic binding.Cognitive
-
-                printfn "\nAnalyzed %d named binding(s)." report.Bindings.Length
-
-                if not (List.isEmpty report.SkippedBindingLines) then
-                    let lines = report.SkippedBindingLines |> List.map (fun (_, line) -> string line) |> String.concat ", "
-                    eprintfn "Skipped %d binding(s) with unsupported patterns on line(s): %s." report.SkippedBindingLines.Length lines
-
-            if hasErrors && not jsonOutput then 1 else 0
-        with
-        | :? IOException as error ->
-            eprintfn "Could not read '%s': %s" path error.Message
-            2
-        | :? UnauthorizedAccessException as error ->
-            eprintfn "Could not access '%s': %s" path error.Message
-            2
-        | :? InvalidOperationException as error ->
-            eprintfn "%s" error.Message
-            2
+    | Some path -> runAnalysis path jsonOutput sourceOverride

@@ -36,6 +36,12 @@ let private findProjects (api: obj): JS.Promise<obj array> = jsNative
 [<Emit("$0.fsPath")>]
 let private uriPath (uri: obj): string = jsNative
 
+[<Emit("$0.uri.fsPath")>]
+let private documentPath (document: obj): string = jsNative
+
+[<Emit("$0.getText()")>]
+let private documentText (document: obj): string = jsNative
+
 [<Emit("$0.toString()")>]
 let private uriText (uri: obj): string = jsNative
 
@@ -74,6 +80,18 @@ let private showError (api: obj) (message: string): unit = jsNative
 
 [<Emit("$0.window.showInformationMessage($1)")>]
 let private showInfo (api: obj) (message: string): unit = jsNative
+
+[<Emit("$0.window.createOutputChannel('F# Complexity')")>]
+let private createOutputChannel (api: obj): obj = jsNative
+
+[<Emit("$0.appendLine($1)")>]
+let private appendOutputLine (channel: obj) (message: string): unit = jsNative
+
+[<Emit("$0.clear()")>]
+let private clearOutputChannel (channel: obj): unit = jsNative
+
+[<Emit("$0.show(true)")>]
+let private showOutputChannel (channel: obj): unit = jsNative
 
 [<Emit("$0.window.showQuickPick($1, {placeHolder: 'Select the F# project to analyze'})")>]
 let private quickPick (api: obj) (items: obj array): JS.Promise<obj> = jsNative
@@ -148,13 +166,18 @@ let private selectProject () = async {
         else return configuredProject root configured
 }
 
-let private analyzeProject extensionRoot projectPath = async {
+let private analyzeProject extensionRoot projectPath sourceOverride = async {
     let bundledAnalyzer = System.IO.Path.Combine(extensionRoot, "server", "Complexity.dll")
     let sourceAnalyzer = System.IO.Path.GetFullPath(System.IO.Path.Combine(extensionRoot, "..", "Complexity", "Complexity.fsproj"))
     let arguments =
         if fileExists bundledAnalyzer then [| bundledAnalyzer; "--json"; projectPath |]
         elif fileExists sourceAnalyzer then [| "run"; "--project"; sourceAnalyzer; "--"; "--json"; projectPath |]
         else failwith "Analyzer runtime is missing. Build or reinstall the extension."
+
+    let arguments =
+        match sourceOverride with
+        | Some(path, contents) -> Array.concat [ arguments; [| "--source-override"; path; contents |] ]
+        | None -> arguments
 
     let! json = runDotnet execFile arguments (System.IO.Path.GetDirectoryName projectPath) |> Async.AwaitPromise
     return parseResult json
@@ -220,37 +243,48 @@ let private updateSummary (context: obj) (summaryPanel: obj ref) showSummary res
     if not (isNull summaryPanel.Value) then
         setPanelHtml summaryPanel.Value (renderSummary result warningCount)
 
-let private logAnalyzerDiagnostics diagnostics =
-    diagnostics |> Array.iter (fun message -> printfn "%s" message)
-
-let private analyzeSelectedProject context collection summaryPanel showSummary uri = async {
+let private analyzeSelectedProject context collection summaryPanel showSummary output uri sourceOverride = async {
     clearDiagnostics collection
+    clearOutputChannel output
     let projectPath = uriPath uri
-    let! result = analyzeProject (extensionPath context) projectPath
+    appendOutputLine output (sprintf "Analyzing F# project: %s" projectPath)
+    let! result = analyzeProject (extensionPath context) projectPath sourceOverride
     let warnings = thresholdWarnings (configuredThresholds ()) result.bindings
     publishWarnings collection warnings
     updateSummary context summaryPanel showSummary result warnings.Length
-    logAnalyzerDiagnostics result.diagnostics
+
+    appendOutputLine output (sprintf "Analyzed %d function(s); %d exceeded configured thresholds." result.bindings.Length warnings.Length)
+
+    if warnings.Length = 0 then
+        appendOutputLine output "No complexity warnings. Lower fsharpComplexity.maxCyclomatic or fsharpComplexity.maxCognitive to see more findings."
+
+    if result.skippedBindingLines.Length > 0 then
+        appendOutputLine output (sprintf "Skipped %d unsupported binding pattern(s)." result.skippedBindingLines.Length)
+
+    result.diagnostics |> Array.iter (appendOutputLine output)
 }
 
-let private runAnalysis (context: obj) (diagnostics: obj) (summaryPanel: obj ref) (showSummary: bool) = async {
+let private runAnalysis (context: obj) (diagnostics: obj) (summaryPanel: obj ref) (output: obj) (showSummary: bool) sourceOverride = async {
     let! project = selectProject ()
     match project with
     | None -> return ()
     | Some uri ->
         try
-            do! analyzeSelectedProject context diagnostics summaryPanel showSummary uri
+            do! analyzeSelectedProject context diagnostics summaryPanel showSummary output uri sourceOverride
         with error ->
             clearDiagnostics diagnostics
+            appendOutputLine output (sprintf "Analysis failed: %s" error.Message)
             showError vscode (sprintf "F# Complexity: %s" error.Message)
 }
 
 let activate (context: obj) =
     let diagnostics = createDiagnostics vscode
+    let output = createOutputChannel vscode
     let summaryPanel = ref null
     subscribe context diagnostics
-    let analyze = registerCommand vscode "complexity.analyzeProject" (box (fun _ -> Async.StartAsPromise(runAnalysis context diagnostics summaryPanel false) |> box))
-    let summary = registerCommand vscode "complexity.showSummary" (box (fun _ -> Async.StartAsPromise(runAnalysis context diagnostics summaryPanel true) |> box))
+    subscribe context output
+    let analyze = registerCommand vscode "complexity.analyzeProject" (box (fun _ -> showOutputChannel output; Async.StartAsPromise(runAnalysis context diagnostics summaryPanel output false None) |> box))
+    let summary = registerCommand vscode "complexity.showSummary" (box (fun _ -> showOutputChannel output; Async.StartAsPromise(runAnalysis context diagnostics summaryPanel output true None) |> box))
     subscribe context analyze
     subscribe context summary
 
@@ -259,7 +293,8 @@ let activate (context: obj) =
         onDidSave vscode (box (fun document ->
             if document?languageId = "fsharp" then
                 if not (isNull timer) then cancelDelay timer
-                timer <- delay (fun () -> Async.StartAsPromise(runAnalysis context diagnostics summaryPanel false) |> ignore) 350))
+                let sourceOverride = Some(documentPath document, documentText document)
+                timer <- delay (fun () -> Async.StartAsPromise(runAnalysis context diagnostics summaryPanel output false sourceOverride) |> ignore) 350))
     subscribe context onSave
 
 let deactivate () = ()
