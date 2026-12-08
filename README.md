@@ -41,10 +41,10 @@ client to launch it with the following command, replacing the paths:
 dotnet run --no-build --project <repo>/src/Complexity.MCP/Complexity.MCP.fsproj -- --workspace-root <workspace>
 ```
 
-The `analyze_project` tool accepts a workspace-relative `.fsproj` path and
-returns function scores, source locations, skipped bindings, and parser
-diagnostics as JSON. See [the MCP project README](src/Complexity.MCP/README.md)
-for a VS Code setup example.
+The `analyze_project` tool accepts a workspace-relative `.fsproj` or `.sln` path
+and returns function scores, source locations, skipped bindings, and parser
+diagnostics as JSON. The CLI also accepts `.sln` files. See
+[the MCP project README](src/Complexity.MCP/README.md) for a VS Code setup example.
 
 ## Scoring rules
 
@@ -68,7 +68,8 @@ for a VS Code setup example.
 These are project-specific syntax-based rules, not a claim of compatibility
 with an external complexity standard. The analyzer reads project compile order
 and selected parsing options from MSBuild; it does not build or type-check.
-The command-line engine also supports direct `.fs` and `.fsx` analysis.
+The command-line engine also supports `.sln` files and direct `.fs` and `.fsx`
+analysis.
 
 ## Build
 
@@ -82,6 +83,7 @@ Run the automated scoring examples with:
 
 ```powershell
 dotnet test test/Complexity.Tests/Complexity.Tests.fsproj
+dotnet test test/Complexity.MCP.Tests/Complexity.MCP.Tests.fsproj
 ```
 
 ## Project guidance

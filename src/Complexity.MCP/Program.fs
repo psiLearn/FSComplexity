@@ -46,6 +46,17 @@ module WorkspacePath =
         && not (relativePath.StartsWith(".." + string Path.DirectorySeparatorChar, StringComparison.Ordinal))
         && not (Path.IsPathRooted relativePath)
 
+    let resolveContainedProject (workspaceRoot: string) (projectPath: string) =
+        let canonicalRoot = resolveLinks workspaceRoot
+        let candidate = Path.GetFullPath projectPath |> resolveLinks
+
+        if not (staysWithin canonicalRoot candidate) then
+            Error "Project paths must stay within the configured workspace root."
+        elif not (String.Equals(Path.GetExtension(candidate), ".fsproj", StringComparison.OrdinalIgnoreCase)) then
+            Error "Solution projects must be F# .fsproj files."
+        elif not (File.Exists candidate) then Error(sprintf "Project file was not found: %s" projectPath)
+        else Ok candidate
+
     let resolveProjectPath (workspaceRoot: string) (projectPath: string) =
         if Path.IsPathRooted projectPath then
             Error "projectPath must be relative to the configured workspace root."
@@ -55,8 +66,11 @@ module WorkspacePath =
 
             if not (staysWithin canonicalRoot candidate) then
                 Error "projectPath must stay within the configured workspace root."
-            elif not (String.Equals(Path.GetExtension(candidate), ".fsproj", StringComparison.OrdinalIgnoreCase)) then
-                Error "projectPath must identify an .fsproj file."
+            elif not (
+                [ ".fsproj"; ".sln" ]
+                |> List.contains (Path.GetExtension(candidate).ToLowerInvariant())
+            ) then
+                Error "projectPath must identify an .fsproj or .sln file."
             elif not (File.Exists candidate) then Error(sprintf "Project file was not found: %s" projectPath)
             else Ok candidate
 
@@ -73,16 +87,34 @@ let private serializeReport projectPath (report: Program.AnalysisReport) =
 [<McpServerToolType>]
 type ComplexityTools(workspace: WorkspaceScope) =
     [<McpServerTool>]
-    [<Description("Analyze an F# project and return per-function cyclomatic and cognitive complexity scores, source locations, skipped bindings, and parser diagnostics as JSON.")>]
-    member _.AnalyzeProject([<Description("Path to an .fsproj file relative to the configured workspace root.")>] projectPath: string) : Task<string> =
+    [<Description("Analyze an F# project or solution and return per-function cyclomatic and cognitive complexity scores, source locations, skipped bindings, and parser diagnostics as JSON.")>]
+    member _.AnalyzeProject([<Description("Path to an .fsproj or .sln file relative to the configured workspace root.")>] projectPath: string) : Task<string> =
         task {
             match WorkspacePath.resolveProjectPath workspace.Root projectPath with
             | Error message -> return raise (McpException message)
             | Ok fullPath ->
                 try
-                    let! report = Program.analyzeProject fullPath |> Async.StartAsTask
+                    let! report =
+                        if Path.GetExtension(fullPath).Equals(".sln", StringComparison.OrdinalIgnoreCase) then
+                            task {
+                                let! projects = Program.solutionProjects fullPath |> Async.StartAsTask
+                                let escapingProject =
+                                    projects
+                                    |> List.tryPick (fun project ->
+                                        match WorkspacePath.resolveContainedProject workspace.Root project with
+                                        | Error message -> Some message
+                                        | Ok _ -> None)
+
+                                match escapingProject with
+                                | Some message -> return raise (McpException message)
+                                | None -> return! Program.analyzeSolution fullPath |> Async.StartAsTask
+                            }
+                        else
+                            Program.analyzeProject fullPath |> Async.StartAsTask
+
                     return serializeReport fullPath report
                 with
+                | :? McpException as error -> return raise error
                 | :? OperationCanceledException as error -> return raise error
                 | error -> return raise (McpException(sprintf "Project analysis failed: %s" error.Message))
         }

@@ -216,14 +216,73 @@ let analyzeProjectWithSourceOverride projectPath sourceOverride = async {
 
 let analyzeProject projectPath = analyzeProjectWithSourceOverride projectPath None
 
-let private isSupportedSource (path: string) =
-    [ ".fs"; ".fsx"; ".fsproj" ]
+let solutionProjects solutionPath = async {
+    let solutionPath = Path.GetFullPath solutionPath
+    let solutionDirectory = Path.GetDirectoryName solutionPath
+    let startInfo = ProcessStartInfo("dotnet")
+    startInfo.ArgumentList.Add("sln")
+    startInfo.ArgumentList.Add(solutionPath)
+    startInfo.ArgumentList.Add("list")
+    startInfo.WorkingDirectory <- solutionDirectory
+    startInfo.UseShellExecute <- false
+    startInfo.RedirectStandardOutput <- true
+    startInfo.RedirectStandardError <- true
+    startInfo.CreateNoWindow <- true
+
+    use slnProcess = new Process(StartInfo = startInfo)
+
+    if not (slnProcess.Start()) then
+        return raise (InvalidOperationException "Could not start dotnet sln.")
+
+    let outputTask = slnProcess.StandardOutput.ReadToEndAsync()
+    let errorTask = slnProcess.StandardError.ReadToEndAsync()
+    do! slnProcess.WaitForExitAsync() |> Async.AwaitTask
+    let! output = outputTask |> Async.AwaitTask
+    let! error = errorTask |> Async.AwaitTask
+
+    if slnProcess.ExitCode <> 0 then
+        return raise (InvalidOperationException(sprintf "Could not read projects from '%s': %s" solutionPath error))
+
+    let projects =
+        output.Split([| '\r'; '\n' |], StringSplitOptions.RemoveEmptyEntries)
+        |> Array.map (fun line -> line.Trim())
+        |> Array.filter (fun line -> line.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase))
+        |> Array.map (fun project -> Path.GetFullPath(Path.Combine(solutionDirectory, project)))
+        |> Array.toList
+
+    if List.isEmpty projects then
+        return raise (InvalidOperationException(sprintf "No F# projects found in '%s'." solutionPath))
+
+    return projects
+}
+
+let analyzeSolutionWithSourceOverride solutionPath sourceOverride = async {
+    let! projects = solutionProjects solutionPath
+    let mutable reports = []
+
+    for project in projects do
+        let! report = analyzeProjectWithSourceOverride project sourceOverride
+        reports <- report :: reports
+
+    let reports = List.rev reports
+    return
+        { Bindings = reports |> List.collect (fun report -> report.Bindings)
+          SkippedBindingLines = reports |> List.collect (fun report -> report.SkippedBindingLines)
+          Diagnostics = reports |> List.collect (fun report -> List.ofArray report.Diagnostics) |> List.toArray }
+}
+
+let analyzeSolution solutionPath = analyzeSolutionWithSourceOverride solutionPath None
+
+let private isSupportedInput (path: string) =
+    [ ".fs"; ".fsx"; ".fsproj"; ".sln" ]
     |> List.contains (Path.GetExtension(path).ToLowerInvariant())
 
 let private analyzePath (path: string) sourceOverride =
-    if Path.GetExtension(path).Equals(".fsproj", StringComparison.OrdinalIgnoreCase) then
+    match Path.GetExtension(path).ToLowerInvariant() with
+    | ".fsproj" ->
         analyzeProjectWithSourceOverride path sourceOverride |> Async.RunSynchronously
-    else
+    | ".sln" -> analyzeSolutionWithSourceOverride path sourceOverride |> Async.RunSynchronously
+    | _ ->
         analyzeFile path |> Async.RunSynchronously
 
 let private parseArguments (args: string array) =
@@ -290,12 +349,12 @@ let main args =
 
     match inputPath with
     | None ->
-        eprintfn "Usage: dotnet run -- [--json] <file.fs|file.fsx|project.fsproj>"
+        eprintfn "Usage: dotnet run -- [--json] <file.fs|file.fsx|project.fsproj|solution.sln>"
         2
     | Some path when not (File.Exists path) ->
         eprintfn "Source file '%s' was not found." path
         2
-    | Some path when not (isSupportedSource path) ->
-        eprintfn "Expected a .fs, .fsx, or .fsproj file, got '%s'." path
+    | Some path when not (isSupportedInput path) ->
+        eprintfn "Expected a .fs, .fsx, .fsproj, or .sln file, got '%s'." path
         2
     | Some path -> runAnalysis path jsonOutput sourceOverride

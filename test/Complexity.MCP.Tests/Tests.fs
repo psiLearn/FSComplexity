@@ -2,6 +2,7 @@ module Tests
 
 open System
 open System.IO
+open System.Text.Json
 open Complexity.MCP
 open ModelContextProtocol
 open Xunit
@@ -59,6 +60,39 @@ let ``reports analyzer failures as MCP errors`` () =
         Assert.Contains("Project analysis failed", error.Message))
 
 [<Fact>]
+let ``analyzes a solution through the MCP tool`` () =
+    withTemporaryDirectory (fun workspace ->
+        File.WriteAllText(
+            Path.Combine(workspace, "Sample.fsproj"),
+            """
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+  <ItemGroup><Compile Include="Source.fs" /></ItemGroup>
+</Project>
+"""
+        )
+        File.WriteAllText(Path.Combine(workspace, "Source.fs"), "module Sample\nlet classify value = if value then 1 else 0")
+        File.WriteAllText(
+            Path.Combine(workspace, "Sample.sln"),
+            """
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{F2A71F9B-5D33-465A-A702-920D77279786}") = "Sample", "Sample.fsproj", "{44444444-4444-4444-4444-444444444444}"
+EndProject
+Global
+EndGlobal
+"""
+        )
+        let tools = ComplexityTools(WorkspaceScope workspace)
+        let json = tools.AnalyzeProject("Sample.sln").GetAwaiter().GetResult()
+        use report = JsonDocument.Parse json
+        let bindingName = report.RootElement.GetProperty("bindings").[0].GetProperty("name").GetString()
+
+        Assert.Equal("classify", bindingName))
+
+[<Fact>]
 let ``rejects a project reached through an outside directory symlink`` () =
     withTemporaryDirectory (fun temporaryRoot ->
         let workspace = Path.Combine(temporaryRoot, "workspace")
@@ -77,3 +111,35 @@ let ``rejects a project reached through an outside directory symlink`` () =
         match result with
         | Error message -> Assert.Contains("within", message)
         | Ok path -> failwithf "Expected symlink path rejection, received %s" path)
+
+[<Fact>]
+let ``rejects solutions that reference projects outside the workspace`` () =
+    withTemporaryDirectory (fun temporaryRoot ->
+        let workspace = Path.Combine(temporaryRoot, "workspace")
+        let outside = Path.Combine(temporaryRoot, "outside")
+        Directory.CreateDirectory workspace |> ignore
+        Directory.CreateDirectory outside |> ignore
+        File.WriteAllText(Path.Combine(outside, "External.fsproj"), "<Project />")
+
+        let solution = Path.Combine(workspace, "Sample.sln")
+        File.WriteAllText(
+            solution,
+            """
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{F2A71F9B-5D33-465A-A702-920D77279786}") = "External", "../outside/External.fsproj", "{33333333-3333-3333-3333-333333333333}"
+EndProject
+Global
+EndGlobal
+"""
+        )
+        let tools = ComplexityTools(WorkspaceScope workspace)
+
+        let error =
+            Assert.ThrowsAsync<McpException>(fun () -> tools.AnalyzeProject("Sample.sln"))
+            |> Async.AwaitTask
+            |> Async.RunSynchronously
+
+        Assert.Contains("within", error.Message))

@@ -308,3 +308,49 @@ let ``uses saved document text when analyzing a project`` () =
     finally
         Directory.Delete(projectDirectory, true)
 
+[<Fact>]
+let ``analyzes F# projects referenced by a solution`` () =
+    let solutionDirectory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory solutionDirectory |> ignore
+
+    let firstProject = Path.Combine(solutionDirectory, "First.fsproj")
+    let secondProject = Path.Combine(solutionDirectory, "Second.fsproj")
+    let firstSource = Path.Combine(solutionDirectory, "First.fs")
+    let secondSource = Path.Combine(solutionDirectory, "Second.fs")
+    let solution = Path.Combine(solutionDirectory, "Sample.sln")
+
+    let projectContents compileFile =
+        String.concat Environment.NewLine
+            [ "<Project Sdk=\"Microsoft.NET.Sdk\">"
+              "  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>"
+              sprintf "  <ItemGroup><Compile Include=\"%s\" /></ItemGroup>" compileFile
+              "</Project>" ]
+
+    File.WriteAllText(firstProject, projectContents "First.fs")
+    File.WriteAllText(secondProject, projectContents "Second.fs")
+    File.WriteAllText(firstSource, "module First\nlet first value = if value then 1 else 0")
+    File.WriteAllText(secondSource, "module Second\nlet second value = match value with | true -> 1 | _ -> 0")
+    File.WriteAllText(
+        solution,
+        """
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{F2A71F9B-5D33-465A-A702-920D77279786}") = "First", "First.fsproj", "{11111111-1111-1111-1111-111111111111}"
+EndProject
+Project("{F2A71F9B-5D33-465A-A702-920D77279786}") = "Second", "Second.fsproj", "{22222222-2222-2222-2222-222222222222}"
+EndProject
+Global
+EndGlobal
+"""
+    )
+
+    try
+        let report = Program.analyzeSolution solution |> Async.RunSynchronously
+
+        Assert.Equal<string list>([ "first"; "second" ], report.Bindings |> List.map (fun binding -> binding.Name))
+        Assert.Empty report.Diagnostics
+    finally
+        Directory.Delete(solutionDirectory, true)
+

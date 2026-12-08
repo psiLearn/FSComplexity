@@ -2,8 +2,9 @@
 
 This local stdio server makes the F# Complexity analyzer available as an MCP
 tool. It exposes `analyze_project`, which accepts a workspace-relative `.fsproj`
-path and returns per-function cyclomatic and cognitive scores, source locations,
-unsupported binding lines, and parser diagnostics as JSON.
+or `.sln` path and returns per-function cyclomatic and cognitive scores, source
+locations, unsupported binding lines, and parser diagnostics as JSON. Solutions
+are analyzed by combining the results from their referenced F# projects.
 
 ## Build and run
 
@@ -15,8 +16,9 @@ dotnet run --no-build --project src/Complexity.MCP/Complexity.MCP.fsproj -- --wo
 ```
 
 The server communicates over standard input and output. Logs are sent to
-standard error. The project path passed to the tool must be relative to the
-workspace root and must resolve to an existing `.fsproj` within that root.
+standard error. The path passed to the tool must be relative to the workspace
+root and resolve to an existing `.fsproj` or `.sln` within that root. For a
+solution, every referenced F# project must also resolve inside the workspace.
 Invalid paths and project-analysis failures are returned as MCP tool errors.
 
 ## VS Code Copilot configuration
