@@ -31,6 +31,21 @@ several are present. Set `fsharpComplexity.projectPath` to select one
 automatically. Thresholds are configurable through
 `fsharpComplexity.maxCyclomatic` and `fsharpComplexity.maxCognitive`.
 
+## MCP server
+
+The local F# MCP server exposes the analyzer to compatible AI clients. Build it
+with `dotnet build src/Complexity.MCP/Complexity.MCP.fsproj`, then configure the
+client to launch it with the following command, replacing the paths:
+
+```powershell
+dotnet run --no-build --project <repo>/src/Complexity.MCP/Complexity.MCP.fsproj -- --workspace-root <workspace>
+```
+
+The `analyze_project` tool accepts a workspace-relative `.fsproj` path and
+returns function scores, source locations, skipped bindings, and parser
+diagnostics as JSON. See [the MCP project README](src/Complexity.MCP/README.md)
+for a VS Code setup example.
+
 ## Scoring rules
 
 - Cyclomatic complexity starts at 1 per named binding. Each `if` and loop adds
