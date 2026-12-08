@@ -4,3 +4,7 @@ obj/
 .idea/
 *.user
 *.suo
+node_modules/
+out/
+src/Complexity.VSCode/server/
+*.vsix

@@ -1,28 +1,35 @@
 # Complexity
 
-A small F# console analyzer for the first milestone of an F# complexity tool.
-It uses FSharp.Compiler.Service to parse F# source files and reports
-syntax-based estimates for named module-level bindings.
+A first-release F# complexity analyzer with a VS Code extension and an F#
+Compiler Service command-line engine.
 
 ## Run
 
 ```powershell
-dotnet run --project src/Complexity/Complexity.fsproj
+code src/Complexity.VSCode
 ```
 
-Pass one `.fs`/`.fsx` source file or an `.fsproj` project:
+Open the extension folder in VS Code and press **F5** to start an Extension
+Development Host. In the host, open a folder containing an F# project, then run
+**F# Complexity: Analyze Active Project** from the Command Palette. Analysis
+also runs when an F# file is saved. Function warnings appear in Problems and
+the project summary opens in a VS Code webview panel.
+
+The extension implementation is written in F# and compiled to JavaScript with
+Fable. It requires the .NET 10 runtime. For repository development, it uses the
+local analyzer project and .NET SDK. To build/package the extension:
 
 ```powershell
-dotnet run --project src/Complexity/Complexity.fsproj -- path\to\SomeFile.fs
-dotnet run --project src/Complexity/Complexity.fsproj -- path\to\SomeProject.fsproj
+npm install --prefix src/Complexity.VSCode
+npm run package --prefix src/Complexity.VSCode
 ```
 
-For project files, the analyzer asks MSBuild for the evaluated `Compile` items
-and analyzes them in that order. It also uses the project's `DefineConstants`,
-`LangVersion`, and `OtherFlags` for parsing. This supports syntax analysis in
-project context; it does not build or type-check the project.
+The extension selects the only `.fsproj` in the workspace or prompts when
+several are present. Set `fsharpComplexity.projectPath` to select one
+automatically. Thresholds are configurable through
+`fsharpComplexity.maxCyclomatic` and `fsharpComplexity.maxCognitive`.
 
-## Initial scoring rules
+## Scoring rules
 
 - Cyclomatic complexity starts at 1 per named binding. Each `if` and loop adds
   one; a `match`, `match!`, or `function` adds one per clause after the first.
@@ -41,11 +48,10 @@ project context; it does not build or type-check the project.
   of being silently omitted. File access failures produce a concise error and
   exit status 2.
 
-These are project-specific initial rules, not a claim of compatibility with a
-particular external complexity standard. Treat results as estimates until the
-rules have broader examples and tests. The F# Compiler Service exposes syntax
-tree processing and compiler-hosting APIs for tools, so this is a standalone
-tool built on that service rather than an in-process compiler plugin.
+These are project-specific syntax-based rules, not a claim of compatibility
+with an external complexity standard. The analyzer reads project compile order
+and selected parsing options from MSBuild; it does not build or type-check.
+The command-line engine also supports direct `.fs` and `.fsx` analysis.
 
 ## Build
 
@@ -53,7 +59,7 @@ tool built on that service rather than an in-process compiler plugin.
 dotnet build Complexity.sln
 ```
 
-## Scoring checks
+## Tests
 
 Run the automated scoring examples with:
 

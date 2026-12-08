@@ -1,0 +1,70 @@
+{
+  "name": "fsharp-complexity",
+  "displayName": "F# Complexity",
+  "description": "Project-level cyclomatic and cognitive complexity for F#.",
+  "version": "0.1.0",
+  "publisher": "complexity-tools",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "type": "module",
+  "categories": [
+    "Other",
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:fsharp",
+    "onCommand:complexity.analyzeProject",
+    "onCommand:complexity.showSummary"
+  ],
+  "main": "./out/extension.js",
+  "files": [
+    "out/**",
+    "server/**",
+    "README.md"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "complexity.analyzeProject",
+        "title": "F# Complexity: Analyze Active Project"
+      },
+      {
+        "command": "complexity.showSummary",
+        "title": "F# Complexity: Show Project Summary"
+      }
+    ],
+    "configuration": {
+      "title": "F# Complexity",
+      "properties": {
+        "fsharpComplexity.projectPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the .fsproj to analyze, relative to the workspace root. Empty selects the only project or prompts when there are several."
+        },
+        "fsharpComplexity.maxCyclomatic": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 10,
+          "description": "Warn when a function's cyclomatic complexity exceeds this value."
+        },
+        "fsharpComplexity.maxCognitive": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 15,
+          "description": "Warn when a function's cognitive complexity exceeds this value."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "dotnet tool restore && dotnet fable Extension.fsproj --outDir out --silent",
+    "watch": "dotnet fable watch Extension.fsproj --outDir out",
+    "build:server": "powershell -NoProfile -File scripts/build-server.ps1",
+    "vscode:prepublish": "npm run compile && npm run build:server",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "3.9.2"
+  }
+}

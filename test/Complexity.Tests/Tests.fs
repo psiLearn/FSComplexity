@@ -3,6 +3,7 @@ module Tests
 open System
 open System.Diagnostics
 open System.IO
+open System.Text.Json
 open Xunit
 
 let analyze (source: string) =
@@ -209,6 +210,24 @@ let ``CLI rejects unsupported extensions`` () =
         Assert.Contains("Expected a .fs", error)
     finally
         File.Delete tempFile
+
+[<Fact>]
+let ``CLI emits camel case JSON for extension integration`` () =
+    let file = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".fsx")
+    File.WriteAllText(file, "let decide value = if value then 1 else 0")
+
+    try
+        let exitCode, output, error = runCli [ "--json"; file ]
+        use result = JsonDocument.Parse output
+        let binding = result.RootElement.GetProperty("bindings")[0]
+
+        Assert.Equal(0, exitCode)
+        Assert.Empty error
+        Assert.Equal("decide", binding.GetProperty("name").GetString())
+        Assert.Equal(2, binding.GetProperty("cyclomatic").GetInt32())
+        Assert.Equal(1, binding.GetProperty("cognitive").GetInt32())
+    finally
+        File.Delete file
 
 [<Fact>]
 let ``uses evaluated project compile order and parse defines`` () =

@@ -212,9 +212,12 @@ let analyzeProject projectPath = async {
 
 [<EntryPoint>]
 let main args =
-    match args |> Array.tryHead with
+    let jsonOutput = args |> Array.contains "--json"
+    let inputPath = args |> Array.filter ((<>) "--json") |> Array.tryHead
+
+    match inputPath with
     | None ->
-        eprintfn "Usage: dotnet run -- <file.fs|file.fsx|project.fsproj>"
+        eprintfn "Usage: dotnet run -- [--json] <file.fs|file.fsx|project.fsproj>"
         2
     | Some path when not (File.Exists path) ->
         eprintfn "Source file '%s' was not found." path
@@ -230,26 +233,35 @@ let main args =
                 else
                     analyzeFile path |> Async.RunSynchronously
 
-            for diagnostic in report.Diagnostics do
-                eprintfn "%s" (diagnostic.ToString())
-
             let hasErrors = report.Diagnostics |> Array.exists (fun diagnostic -> diagnostic.Severity = FSharp.Compiler.Diagnostics.FSharpDiagnosticSeverity.Error)
 
-            printfn "F# Complexity Analyzer (initial syntax-based estimates)"
-            printfn "%s" (Path.GetFullPath path)
-            printfn "%-35s %-30s %6s %10s %10s" "Binding" "File" "Line" "Cyclomatic" "Cognitive"
-            printfn "%s" (String('-', 100))
+            if jsonOutput then
+                let result =
+                    {| project = Path.GetFullPath path
+                       bindings = report.Bindings
+                       skippedBindingLines = report.SkippedBindingLines
+                       diagnostics = report.Diagnostics |> Array.map (fun diagnostic -> diagnostic.ToString()) |}
+                let jsonOptions = JsonSerializerOptions(PropertyNamingPolicy = JsonNamingPolicy.CamelCase)
+                printfn "%s" (JsonSerializer.Serialize(result, jsonOptions))
+            else
+                for diagnostic in report.Diagnostics do
+                    eprintfn "%s" (diagnostic.ToString())
 
-            for binding in report.Bindings do
-                printfn "%-35s %-30s %6d %10d %10d" binding.Name (Path.GetFileName(binding.File)) binding.StartLine binding.Cyclomatic binding.Cognitive
+                printfn "F# Complexity Analyzer (initial syntax-based estimates)"
+                printfn "%s" (Path.GetFullPath path)
+                printfn "%-35s %-30s %6s %10s %10s" "Binding" "File" "Line" "Cyclomatic" "Cognitive"
+                printfn "%s" (String('-', 100))
 
-            printfn "\nAnalyzed %d named binding(s)." report.Bindings.Length
+                for binding in report.Bindings do
+                    printfn "%-35s %-30s %6d %10d %10d" binding.Name (Path.GetFileName(binding.File)) binding.StartLine binding.Cyclomatic binding.Cognitive
 
-            if not (List.isEmpty report.SkippedBindingLines) then
-                let lines = report.SkippedBindingLines |> List.map (fun (_, line) -> string line) |> String.concat ", "
-                eprintfn "Skipped %d binding(s) with unsupported patterns on line(s): %s." report.SkippedBindingLines.Length lines
+                printfn "\nAnalyzed %d named binding(s)." report.Bindings.Length
 
-            if hasErrors then 1 else 0
+                if not (List.isEmpty report.SkippedBindingLines) then
+                    let lines = report.SkippedBindingLines |> List.map (fun (_, line) -> string line) |> String.concat ", "
+                    eprintfn "Skipped %d binding(s) with unsupported patterns on line(s): %s." report.SkippedBindingLines.Length lines
+
+            if hasErrors && not jsonOutput then 1 else 0
         with
         | :? IOException as error ->
             eprintfn "Could not read '%s': %s" path error.Message
